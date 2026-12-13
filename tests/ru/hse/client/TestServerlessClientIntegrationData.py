@@ -1,0 +1,533 @@
+import secrets
+from unittest import mock
+
+import pytest
+
+from ru.hse.OperationException import OperationException
+from ru.hse.client.Client import Client
+from ru.hse.IAccountDataSource import IAccountDataSource
+from ru.hse.IAuthorizationSource import IAuthorizationSource
+from ru.hse.OperationResponse import OperationResponse
+
+
+class TestServerlessClientIntegrationData:
+    def setup_method(self):
+        self.data_source = mock.create_autospec(IAccountDataSource)
+        self.auth_source = mock.create_autospec(IAuthorizationSource)
+
+    def test_client_get_balance_correct_success(self):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+        start_balance = 0.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.data_source.get_balance.return_value = OperationResponse(
+            OperationResponse.SUCCEED, start_balance
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        a = client.login(correct_login, correct_password)
+
+        ret_balance = Client.get_balance(a)
+
+        assert start_balance == ret_balance, "Start balance not equal to expected one"
+
+    def test_client_get_balance_local_not_logged_exceptions(self):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.auth_source.logout.return_value = OperationResponse(
+            OperationResponse.SUCCEED, None
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        a = client.login(correct_login, correct_password)
+        client.logout(a)
+
+        with pytest.raises(OperationException) as excinfo:
+            Client.get_balance(a)
+        self.data_source.get_balance.assert_not_called()
+
+        exc = excinfo.value
+
+        assert (
+            exc.response is not None
+        ), "Exception responce is null during incorrect getBalance"
+        assert (
+            exc.response.code == OperationResponse.NOT_LOGGED
+        ), "Exception code is not relevant to server answer during incorrect getBalance"
+
+    @pytest.mark.parametrize(
+        "exception_code",
+        [
+            OperationResponse.NOT_LOGGED,
+            OperationResponse.CONNECTION_ERROR,
+            OperationResponse.UNDEFINED_ERROR,
+        ],
+    )
+    def test_client_get_balance_exceptions(self, exception_code):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+        start_balance = 0.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.data_source.get_balance.return_value = OperationResponse(
+            exception_code, start_balance
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        a = client.login(correct_login, correct_password)
+
+        with pytest.raises(OperationException) as excinfo:
+            Client.get_balance(a)
+
+        exc = excinfo.value
+
+        error_message = OperationResponse.code_to_error_message(exception_code)
+        assert (
+            exc.response is not None
+        ), f"Exception responce is null during exceptio({error_message}) on getBalance"
+        assert (
+            exc.response.code == exception_code
+        ), f"Exception code is not relevant to server answer during exceptio({error_message}) on getBalance"
+
+    def test_client_deposit_correct_success(self):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+        delta_correct_deposit = 100.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.data_source.deposit.return_value = OperationResponse(
+            OperationResponse.SUCCEED, delta_correct_deposit
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        a = client.login(correct_login, correct_password)
+
+        ret_balance = client.deposit(a, delta_correct_deposit)
+
+        assert (
+            ret_balance == delta_correct_deposit
+        ), "returned balance after correct deposit not equal to expected one"
+
+    def test_client_deposit_correct_get_balance_test_success(self):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+        delta_correct_deposit = 100.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.data_source.deposit.return_value = OperationResponse(
+            OperationResponse.SUCCEED, delta_correct_deposit
+        )
+        self.data_source.get_balance.return_value = OperationResponse(
+            OperationResponse.SUCCEED, delta_correct_deposit
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        a = client.login(correct_login, correct_password)
+        client.deposit(a, delta_correct_deposit)
+
+        ret_balance = client.get_balance(a)
+
+        assert (
+            ret_balance == delta_correct_deposit
+        ), "getBalance after correct deposit not equal to expected one"
+
+    def test_client_deposit_local_not_logged_exception(self):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+
+        delta_correct_deposit = 100.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.auth_source.logout.return_value = OperationResponse(
+            OperationResponse.SUCCEED, None
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        a = client.login(correct_login, correct_password)
+        client.logout(a)
+
+        with pytest.raises(OperationException) as excinfo:
+            client.deposit(a, delta_correct_deposit)
+        self.data_source.deposit.assert_not_called()
+
+        exc = excinfo.value
+
+        assert (
+            exc.response is not None
+        ), "Exception responce is null for exception on incorrect deposit"
+        assert (
+            exc.response.code == OperationResponse.NOT_LOGGED
+        ), "Exception code is not relevant to server answer for exception on incorrect deposit"
+
+    def test_client_deposit_not_logged_exception_get_balance(self):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+        start_balance = 0.0
+        delta_correct_deposit = 100.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.auth_source.logout.return_value = OperationResponse(
+            OperationResponse.SUCCEED, None
+        )
+
+        self.data_source.get_balance.return_value = OperationResponse(
+            OperationResponse.SUCCEED, start_balance
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        a = client.login(correct_login, correct_password)
+        client.logout(a)
+
+        with pytest.raises(OperationException) as exc:
+            Client.deposit(a, delta_correct_deposit)
+        self.data_source.deposit.assert_not_called()
+        assert exc.value.response.code == OperationResponse.NOT_LOGGED
+
+        a = client.login(correct_login, correct_password)
+
+        balance_after = Client.get_balance(a)
+
+        assert (
+            start_balance == balance_after
+        ), "After not logged deposit balance was changed"
+
+    @pytest.mark.parametrize(
+        "exception_code",
+        [
+            OperationResponse.NOT_LOGGED,
+            OperationResponse.CONNECTION_ERROR,
+            OperationResponse.UNDEFINED_ERROR,
+        ],
+    )
+    def test_client_deposit_exceptions(self, exception_code):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+        delta_correct_deposit = 100.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.data_source.deposit.return_value = OperationResponse(exception_code, None)
+
+        client = Client(self.auth_source, self.data_source)
+        a = client.login(correct_login, correct_password)
+
+        with pytest.raises(OperationException) as excinfo:
+            Client.deposit(a, delta_correct_deposit)
+
+        exc = excinfo.value
+        assert (
+            exception_code == exc.response.code
+        ), "Exception code is not relevant to server answer"
+
+    @pytest.mark.parametrize(
+        "exception_code",
+        [
+            OperationResponse.NOT_LOGGED,
+            OperationResponse.CONNECTION_ERROR,
+            OperationResponse.UNDEFINED_ERROR,
+        ],
+    )
+    def test_client_deposit_exceptions_get_balance(self, exception_code):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+        start_balance = 0.0
+        delta_correct_deposit = 100.0
+
+        self.auth_source.login.side_effect = [
+            OperationResponse(OperationResponse.SUCCEED, session_id),
+            OperationResponse(OperationResponse.SUCCEED, session_id),
+        ]
+        self.data_source.deposit.return_value = OperationResponse(exception_code, None)
+        self.auth_source.logout.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.data_source.get_balance.return_value = OperationResponse(
+            OperationResponse.SUCCEED, start_balance
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        a = client.login(correct_login, correct_password)
+
+        with pytest.raises(OperationException) as exc:
+            Client.deposit(a, delta_correct_deposit)
+        assert exc.value.response.code == exception_code
+        client.logout(a)
+        a = client.login(correct_login, correct_password)
+
+        balance_after_deposit = Client.get_balance(a)
+
+        assert (
+            start_balance == balance_after_deposit
+        ), "After unsucceed not logged deposit balance was changed"
+
+    def test_withdraw_no_money(self):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+        session_id = 1
+        more_balance_withdraw = 100.0
+        initial_balance = 50.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.data_source.withdraw.return_value = OperationResponse(
+            OperationResponse.NO_MONEY, initial_balance
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        account = client.login(correct_login, correct_password)
+
+        with pytest.raises(OperationException) as excinfo:
+            Client.withdraw(account, more_balance_withdraw)
+        exception = excinfo.value
+
+        assert (
+            exception.response is not None
+        ), "Response is null for no-money call of withdraw"
+        assert (
+            exception.response.code == OperationResponse.NO_MONEY
+        ), "Return code is not NO MONEY for no-money call of withdraw"
+        assert (
+            exception.response.body == initial_balance
+        ), "Response body does not contain initial balance for no-money call of withdraw"
+
+    def test_withdraw_successful(self):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+        session_id = 1
+        deposit_amount = 500.0
+        withdraw_amount = 200.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.data_source.deposit.return_value = OperationResponse(
+            OperationResponse.SUCCEED, deposit_amount
+        )
+        self.data_source.withdraw.return_value = OperationResponse(
+            OperationResponse.SUCCEED, deposit_amount - withdraw_amount
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        account = client.login(correct_login, correct_password)
+        Client.deposit(account, deposit_amount)
+
+        actual_balance = Client.withdraw(account, withdraw_amount)
+
+        assert (
+            actual_balance == deposit_amount - withdraw_amount
+        ), "Incorrect balance after successful withdraw"
+
+    def test_withdraw_correct_balance_success(self):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+
+        delta_withdraw = 100.0
+        delta_deposit = 100.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.data_source.deposit.return_value = OperationResponse(
+            OperationResponse.SUCCEED, delta_deposit
+        )
+        self.data_source.withdraw.return_value = OperationResponse(
+            OperationResponse.SUCCEED, delta_deposit - delta_withdraw
+        )
+        self.data_source.get_balance.return_value = OperationResponse(
+            OperationResponse.SUCCEED, delta_deposit - delta_withdraw
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        account = client.login(correct_login, correct_password)
+        Client.deposit(account, delta_deposit)
+        Client.withdraw(account, delta_withdraw)
+
+        ret_balance = Client.get_balance(account)
+
+        assert ret_balance == (
+            delta_deposit - delta_withdraw
+        ), "getBalance after correct withdraw not equal to expected one"
+
+    def test_withdraw_not_logged_exception(self):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+        delta_withdraw = 100.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.auth_source.logout.return_value = OperationResponse(
+            OperationResponse.SUCCEED, None
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        account = client.login(correct_login, correct_password)
+        client.logout(account)
+
+        with pytest.raises(OperationException) as excinfo:
+            Client.withdraw(account, delta_withdraw)
+        self.data_source.withdraw.assert_not_called()
+
+        exc = excinfo.value
+
+        assert (
+            exc.response is not None
+        ), "Missing response after withdrawal without a session"
+        assert (
+            exc.response.code == OperationResponse.NOT_LOGGED
+        ), "Expected NOT_LOGGED after logout"
+
+    def test_withdraw_not_logged_get_balance(self):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+        start_balance = 0.0
+        delta_withdraw = 100.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.auth_source.logout.return_value = OperationResponse(
+            OperationResponse.SUCCEED, None
+        )
+
+        self.data_source.get_balance.return_value = OperationResponse(
+            OperationResponse.SUCCEED, start_balance
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        account = client.login(correct_login, correct_password)
+        client.logout(account)
+        with pytest.raises(OperationException) as exc:
+            Client.withdraw(account, delta_withdraw)
+        self.data_source.withdraw.assert_not_called()
+        assert exc.value.response.code == OperationResponse.NOT_LOGGED
+
+        new_account = client.login(correct_login, correct_password)
+
+        balance_after = Client.get_balance(new_account)
+
+        assert (
+            balance_after == start_balance
+        ), "After not logged withdraw balance was changed"
+
+    @pytest.mark.parametrize(
+        "exception_code",
+        [
+            OperationResponse.NOT_LOGGED,
+            OperationResponse.CONNECTION_ERROR,
+            OperationResponse.UNDEFINED_ERROR,
+        ],
+    )
+    def test_client_withdraw_exceptions(self, exception_code):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+
+        delta_correct_withdraw = 100.0
+
+        self.auth_source.login.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.data_source.withdraw.return_value = OperationResponse(exception_code, None)
+
+        client = Client(self.auth_source, self.data_source)
+        a = client.login(correct_login, correct_password)
+
+        with pytest.raises(OperationException) as excinfo:
+            Client.withdraw(a, delta_correct_withdraw)
+
+        exc = excinfo.value
+
+        assert (
+            exc.response is not None
+        ), f"Exception response is null for withdraw after server code({OperationResponse.code_to_error_message(exception_code)})"
+        assert (
+            exc.response.code == exception_code
+        ), f"Exception code is not relevant to server answer for withdraw after server code({OperationResponse.code_to_error_message(exception_code)})"
+
+    @pytest.mark.parametrize(
+        "exception_code",
+        [
+            OperationResponse.NOT_LOGGED,
+            OperationResponse.CONNECTION_ERROR,
+            OperationResponse.UNDEFINED_ERROR,
+        ],
+    )
+    def test_client_withdraw_exceptions_get_balance(self, exception_code):
+        correct_login = "someLogin"
+        correct_password = secrets.token_hex(12)
+
+        session_id = 1
+        start_balance = 0.0
+        delta_correct_withdraw = 100.0
+
+        self.auth_source.login.side_effect = [
+            OperationResponse(OperationResponse.SUCCEED, session_id),
+            OperationResponse(OperationResponse.SUCCEED, session_id),
+        ]
+        self.auth_source.logout.return_value = OperationResponse(
+            OperationResponse.SUCCEED, session_id
+        )
+        self.data_source.withdraw.return_value = OperationResponse(exception_code, None)
+        self.data_source.get_balance.return_value = OperationResponse(
+            OperationResponse.SUCCEED, start_balance
+        )
+
+        client = Client(self.auth_source, self.data_source)
+        a = client.login(correct_login, correct_password)
+
+        with pytest.raises(OperationException) as exc:
+            Client.withdraw(a, delta_correct_withdraw)
+        assert exc.value.response.code == exception_code
+        client.logout(a)
+        a = client.login(correct_login, correct_password)
+
+        balance_after_withdraw = Client.get_balance(a)
+
+        assert (
+            balance_after_withdraw == start_balance
+        ), "After not logged withdraw the balance was changed"

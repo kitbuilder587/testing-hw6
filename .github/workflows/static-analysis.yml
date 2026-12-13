@@ -1,0 +1,62 @@
+name: Static analysis
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Start report
+        run: bash scripts/check.sh init
+
+      - name: 1. Black
+        run: bash scripts/check.sh "1. Black" black --check --diff src tests vulture_whitelist.py
+      - name: 2. Flake8
+        run: bash scripts/check.sh "2. Flake8" flake8 --extend-ignore=CCR001 src
+      - name: 3. Cognitive complexity
+        run: bash scripts/check.sh "3. Когнитивная сложность" flake8 --select=CCR001 --max-cognitive-complexity=7 src
+      - name: 4. Pyrefly
+        run: bash scripts/check.sh "4. Pyrefly" pyrefly check
+      - name: 5. Vulture
+        run: |
+          bash scripts/check.sh "5.1. Vulture (src)" vulture src vulture_whitelist.py
+          bash scripts/check.sh "5.2. Vulture (tests)" vulture tests vulture_whitelist.py
+      - name: 6. Bandit
+        run: |
+          bash scripts/check.sh "6.1. Bandit (src)" bandit -q -r src
+          bash scripts/check.sh "6.2. Bandit (tests)" bandit -q -r -c bandit-tests.yaml tests
+      - name: 7. Pytest
+        run: bash scripts/check.sh "7. Pytest" pytest -q
+
+      - name: Publish job summary
+        if: always() && hashFiles('report.md') != ''
+        run: cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload report
+        if: always() && hashFiles('report.md') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: static-analysis-report
+          path: report.md
+          if-no-files-found: error
